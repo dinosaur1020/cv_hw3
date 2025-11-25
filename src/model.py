@@ -155,7 +155,7 @@ class UNet(nn.Module):
             nn.Linear(time_emb_dim * 4, time_emb_dim)
         )
         
-        # Initial convolution
+        # Initial convolution - can handle variable input channels
         self.init_conv = nn.Conv2d(in_channels, base_channels, kernel_size=3, padding=1)
         
         # Downsampling
@@ -228,11 +228,103 @@ class UNet(nn.Module):
         )
     
     def forward(self, x, timesteps):
-        # Time embedding
-        time_emb = self.time_mlp(timesteps)
-        
-        # Initial convolution
-        h = self.init_conv(x)
+        # Handle RGB input during generation
+        original_channels = x.shape[1]
+
+        if original_channels == 3 and self.in_channels == 1:
+            # Convert RGB input to grayscale for processing with trained model
+            # This allows starting from RGB noise but getting single digit results
+            x_gray = 0.299 * x[:, 0:1] + 0.587 * x[:, 1:2] + 0.114 * x[:, 2:3]
+
+            # Process the grayscale image with the trained model
+            # Time embedding
+            time_emb = self.time_mlp(timesteps)
+
+            # Initial convolution
+            h = self.init_conv(x_gray)
+
+            # Rest of the U-Net forward pass...
+            hs = [h]
+
+            # Downsampling
+            idx = 0
+            for i in range(len(self.channel_mults)):
+                for _ in range(self.num_res_blocks):
+                    h = self.down_blocks[idx](h, time_emb)
+                    hs.append(h)
+                    idx += 1
+
+                if i != len(self.channel_mults) - 1:
+                    h = self.down_samples[i](h)
+                    hs.append(h)
+
+            # Middle
+            h = self.mid_block1(h, time_emb)
+            h = self.mid_attn(h)
+            h = self.mid_block2(h, time_emb)
+
+            # Upsampling
+            idx = 0
+            for i in range(len(self.channel_mults)):
+                for j in range(self.num_res_blocks + 1):
+                    if len(hs) > 0:
+                        h = torch.cat([h, hs.pop()], dim=1)
+                        h = self.up_blocks[idx](h, time_emb)
+                        idx += 1
+
+                if i != len(self.channel_mults) - 1:
+                    h = self.up_samples[i](h)
+
+            # Output
+            h = self.out_conv(h)
+
+            # Copy the grayscale result to all three RGB channels
+            return h.repeat(1, 3, 1, 1)  # [B, 1, H, W] -> [B, 3, H, W]
+
+        else:
+            # Standard forward pass for training (1 channel)
+            # Time embedding
+            time_emb = self.time_mlp(timesteps)
+
+            # Initial convolution
+            h = self.init_conv(x)
+
+        # Store skip connections
+        hs = [h]
+
+        # Downsampling
+        idx = 0
+        for i in range(len(self.channel_mults)):
+            for _ in range(self.num_res_blocks):
+                h = self.down_blocks[idx](h, time_emb)
+                hs.append(h)
+                idx += 1
+
+            if i != len(self.channel_mults) - 1:  # Don't downsample at last level
+                h = self.down_samples[i](h)
+                hs.append(h)
+
+        # Middle blocks
+        h = self.mid_block1(h, time_emb)
+        h = self.mid_attn(h)
+        h = self.mid_block2(h, time_emb)
+
+        # Upsampling
+        idx = 0
+        for i in range(len(self.channel_mults)):
+            for j in range(self.num_res_blocks + 1):
+                if len(hs) > 0:
+                    h = torch.cat([h, hs.pop()], dim=1)
+                    h = self.up_blocks[idx](h, time_emb)
+                    idx += 1
+
+            if i != len(self.channel_mults) - 1:  # Don't upsample at last level
+                h = self.up_samples[i](h)
+
+        # Final output
+        h = self.out_conv(h)
+
+        return h
         
         # Store skip connections
         hs = [h]

@@ -62,28 +62,28 @@ def generate_images(model, diffusion, num_images, batch_size, device, save_dir, 
         save_dir: Directory to save images
         start_idx: Starting index for image filenames
     """
-    print(f"\nGenerating {num_images} images (starting from index {start_idx + 1})...")
+    print(f"\nGenerating {num_images} RGB images (starting from index {start_idx + 1})...")
     os.makedirs(save_dir, exist_ok=True)
 
     num_batches = (num_images + batch_size - 1) // batch_size
     images_generated = start_idx
-    
+
     with torch.no_grad():
         for batch_idx in tqdm(range(num_batches), desc="Generating images"):
             # Calculate batch size for this iteration
             current_batch_size = min(batch_size, num_images - images_generated)
-            
-            # Generate images
-            generated = diffusion.sample(
+
+            # Generate RGB images starting from RGB noise
+            generated_rgb = diffusion.sample(
                 model,
                 batch_size=current_batch_size,
-                channels=1,
+                channels=3,  # Start from RGB noise
                 image_size=28
             )
-            
-            # Save images
-            save_images(generated, save_dir, start_idx=images_generated)
-            
+
+            # Save RGB images
+            save_images(generated_rgb, save_dir, start_idx=images_generated)
+
             images_generated += current_batch_size
     
     print(f"Generated {images_generated} images saved to {save_dir}")
@@ -105,8 +105,8 @@ def generate_visualization_grid(model, diffusion, device, save_path):
     batch_size = 8
     num_timesteps = 8
     
-    # Start from pure noise
-    img = torch.randn((batch_size, 1, 28, 28), device=device)
+    # Start from pure RGB noise
+    img = torch.randn((batch_size, 3, 28, 28), device=device)
     
     # Calculate timestep intervals
     timestep_interval = diffusion.timesteps // (num_timesteps - 1)
@@ -139,7 +139,8 @@ def generate_visualization_grid(model, diffusion, device, save_path):
             grid_images.append(all_images[timestep_idx][batch_idx:batch_idx+1])
     
     grid_images = torch.cat(grid_images, dim=0)
-    
+
+    # Images are already RGB from RGB diffusion process
     # Create grid (8 rows x 8 columns)
     grid = create_grid(grid_images, nrow=8)
     

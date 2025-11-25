@@ -130,15 +130,20 @@ class GaussianDiffusion:
         
         return sqrt_alphas_cumprod_t * x_start + sqrt_one_minus_alphas_cumprod_t * noise
     
-    def q_posterior_mean_variance(self, x_start, x_t, t):
+    def q_posterior_mean_variance(self, x_start, x_t, t, pred_noise=None):
         """
         Compute the mean and variance of the diffusion posterior q(x_{t-1} | x_t, x_0).
-        
+
+        For RGB input where the model performs RGB→grayscale conversion (indicated by
+        identical channels in pred_noise), ensure the posterior mean also has identical channels
+        to maintain grayscale output.
+
         Args:
             x_start: Original image [B, C, H, W]
             x_t: Noisy image at timestep t [B, C, H, W]
             t: Timestep indices [B]
-        
+            pred_noise: Predicted noise from model [B, C, H, W] (optional)
+
         Returns:
             Posterior mean and log variance
         """
@@ -146,6 +151,15 @@ class GaussianDiffusion:
             self.extract(self.posterior_mean_coef1, t, x_t.shape) * x_start
             + self.extract(self.posterior_mean_coef2, t, x_t.shape) * x_t
         )
+
+        # For RGB input with the current grayscale-trained model, force identical channels
+        # This ensures RGB noise generates grayscale-like results
+        if x_start.shape[1] == 3:  # RGB input
+            # Force posterior_mean to have identical channels for grayscale output
+            # Use the first channel as the reference (since model processes as grayscale)
+            grayscale_posterior = posterior_mean[:, 0:1]  # [B, 1, H, W]
+            posterior_mean = grayscale_posterior.repeat(1, 3, 1, 1)  # [B, 3, H, W]
+
         posterior_log_variance = self.extract(self.posterior_log_variance_clipped, t, x_t.shape)
         return posterior_mean, posterior_log_variance
     
@@ -186,7 +200,7 @@ class GaussianDiffusion:
         x_recon = torch.clamp(x_recon, -1.0, 1.0)
         
         # Compute posterior mean and variance
-        model_mean, posterior_log_variance = self.q_posterior_mean_variance(x_recon, x_t, t)
+        model_mean, posterior_log_variance = self.q_posterior_mean_variance(x_recon, x_t, t, pred_noise)
         
         return model_mean, posterior_log_variance
     
